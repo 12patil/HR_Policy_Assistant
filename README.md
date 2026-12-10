@@ -1,15 +1,55 @@
 # HR Policy Assistant
 
-A Retrieval-Augmented Generation (RAG) chatbot that answers employee questions grounded in the **Compass Consult HR Policy Handbook** (`data/hr_policy.txt`), with LLM-based input and output guardrails.
+A Retrieval-Augmented Generation (RAG) chatbot that answers employee questions grounded in the **Compass Consult HR Policy Handbook** (`data/hr_policy.txt`), protected by LLM-based input and output guardrails.
 
-## Features
+## Summary
 
-- **Section-Aware Document Chunking**: Pre-splits the HR policy handbook by numbered sections (`01`–`12`) and preserves section metadata before applying `RecursiveCharacterTextSplitter`.
-- **FAISS Vector Search**: Embeds chunks with Gemini embeddings (`gemini-embedding-001`) and persists a local FAISS index (`data/faiss_index/`) to avoid re-embedding on subsequent runs.
-- **Tool-Calling Agent**: Uses LangChain (`create_agent`) with Groq (`openai/gpt-oss-20b`) and a `search_hr_policy` retrieval tool to answer policy questions without guessing.
-- **Input & Output Guardrails**: Screens user prompts (for prompt injection and other-employee data requests) and assistant responses (for PII leaks, unauthorized policy promises, toxic language, and suspicious links/credentials) using `openai/gpt-oss-safeguard-20b`.
-- **CLI & Streamlit UI**: Run interactively in the browser via Streamlit or execute demo queries from the command line.
-- **Logging & Optional Tracing**: Writes per-run logs to `logs/run_YYYYMMDD_HHMMSS.log` and supports optional LangSmith tracing via environment variables.
+The HR Policy Assistant helps employees and interns quickly look up accurate answers from the company HR handbook without guessing or hallucinating. Instead of relying on general LLM knowledge, it retrieves the most relevant sections from a local FAISS vector index and verifies both incoming questions and outgoing answers against explicit safety policies.
+
+### How It Works
+
+1. **Startup & Configuration** (`hr_assistant/config.py`, `hr_assistant/pipeline.py`)
+   - Loads environment variables from `.env`, validates `GROQ_API_KEY` and `GEMINI_API_KEY`, and checks whether LangSmith tracing is enabled.
+2. **Document Indexing & Caching** (`hr_assistant/document_loader.py`, `hr_assistant/splitter.py`, `hr_assistant/embeddings.py`, `hr_assistant/vector_store.py`)
+   - If a saved FAISS index already exists at `data/faiss_index/index.faiss`, it is loaded directly to skip re-embedding.
+   - Otherwise, `data/hr_policy.txt` is loaded via `TextLoader`, pre-split by numbered sections (`01`–`12`) with section metadata preserved, split into overlapping chunks (`CHUNK_SIZE = 2000`, `CHUNK_OVERLAP = 200`), embedded with `gemini-embedding-001`, and saved to disk.
+3. **Agent & Policy Search** (`hr_assistant/tools.py`, `hr_assistant/llm.py`, `hr_assistant/agent.py`)
+   - Wraps a `k = 4` FAISS retriever as the `search_hr_policy` tool.
+   - Runs a LangChain tool-calling agent powered by `ChatGroq` (`openai/gpt-oss-20b`, `temperature=0`) instructed to always search the handbook before answering and say it does not know if the answer is not found.
+4. **Input & Output Guardrails** (`hr_assistant/guardrails.py`)
+   - **Input check (`check_input`)**: Evaluates each user query with `openai/gpt-oss-safeguard-20b` (JSON mode) to block prompt injection, jailbreak attempts, spoofed system messages, and requests for another employee's personal, medical, or salary data.
+   - **Output check (`check_output`)**: Evaluates each generated response before display to block PII leaks, unauthorized leave/WFH approvals or fake policy promises, discriminatory/toxic language, and suspicious links or credentials. Blocked requests return a standard refusal message.
+
+### Policy Handbook Coverage (`data/hr_policy.txt`)
+
+The indexed **Compass Consult HR Policy Handbook** covers 12 sections:
+
+| Section | Topic | Summary of Contents |
+| :--- | :--- | :--- |
+| `01` | Code of Conduct | Core values, expected conduct, confidentiality, zero-tolerance rules |
+| `02` | Workplace Etiquette | Professional behaviour, dress code, company asset use, remote/hybrid standards |
+| `03` | Attendance & Working Hours | Standard hours (9:00 AM–6:00 PM, Mon–Fri), absence notification, job abandonment |
+| `04` | Leave Policy | Intern leave entitlement (1 day/completed month) and 2026 Public Holidays (10 days) |
+| `05` | Prevention of Sexual Harassment (POSH) | POSH Act 2013 compliance, Internal Complaints Committee, filing & 90-day inquiry process |
+| `06` | IT, Data Security & Acceptable Use | Approved tools, DPDP Act 2023 compliance, incident reporting within 2 hours |
+| `07` | Performance Management | April–March cycle, SMART goals, mid-year/year-end reviews, Performance Improvement Plan (PIP) |
+| `08` | Progressive Discipline | 4-stage process (verbal counselling, written warning, final warning/PIP, termination) & gross misconduct |
+| `09` | Grievance Redressal | 3-step escalation (manager, People & Culture within 10 working days, senior leadership) |
+| `10` | Notice Period for Interns | 15-day written notice period during the 6-month internship |
+| `11` | Exit & Separation Policy | Separation types, handover & asset return, 30-day Full & Final Settlement, relieving letter timeline |
+| `12` | Employee Benefits | Gratuity eligibility (5+ years continuous service) and calculation under Payment of Gratuity Act, 1972 |
+
+## Key Features & Configuration
+
+| Setting | Value | Module |
+| :--- | :--- | :--- |
+| Main Chat LLM | `openai/gpt-oss-20b` (`ChatGroq`) | `hr_assistant/config.py`, `hr_assistant/llm.py` |
+| Guardrail LLM | `openai/gpt-oss-safeguard-20b` (`ChatGroq`) | `hr_assistant/config.py`, `hr_assistant/guardrails.py` |
+| Embeddings Model | `gemini-embedding-001` (`GoogleGenerativeAIEmbeddings`) | `hr_assistant/config.py`, `hr_assistant/embeddings.py` |
+| Vector Store | `FAISS` (`data/faiss_index/`) | `hr_assistant/vector_store.py` |
+| Chunking | Section-aware split + `CHUNK_SIZE = 2000`, `CHUNK_OVERLAP = 200` | `hr_assistant/splitter.py` |
+| Retrieval | Top `k = 4` chunks (`TOP_K_RESULTS = 4`) | `hr_assistant/vector_store.py` |
+| Logging | Per-run console + file logs (`logs/run_YYYYMMDD_HHMMSS.log`) | `hr_assistant/logger.py` |
 
 ## Project Structure
 
